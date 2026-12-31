@@ -1098,8 +1098,10 @@ namespace Elements.Battle
                unitSpineControllerList.ForEach(spineCtrl => spineCtrl.RealLateUpdate());
 #endif
             scriptMgr?.Update();
-            MyGameCtrl.Instance?.NaturalControls?.BeforeUbSelection(BattleHeaderController.CurrentFrameCount, FrameCount);
+            bool skipVisibleAim = battleUnionBurstController == null || GetIsPlayCutin() || GameState == eBattleGameState.NEXT_WAVE_PROCESS;
+            MyGameCtrl.Instance?.NaturalControls?.BeforeUbSelection(BattleHeaderController.CurrentFrameCount, FrameCount, skipVisibleAim);
             battleUnionBurstController.TryExecUnionBurst();
+            MyGameCtrl.Instance?.NaturalControls?.AfterUbSelection();
             IsPausingEffectSkippedInThisFrame = false;
             IsTalentBonusEffectPlaying = false;
             isUpdateFrameExecuted = true;

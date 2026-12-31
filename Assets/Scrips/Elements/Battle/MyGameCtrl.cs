@@ -551,7 +551,7 @@ namespace Elements
                 throw new ArgumentException("战斗请求必须包含至少一名我方角色。", nameof(req));
             string controlError = NativeControlState.Validate(req);
             if (controlError != null) throw new ArgumentException(controlError, nameof(req));
-            if (NativeControlState.CanObserve(req)) NaturalControls = new NativeControlState(req.ControlEvents, req.PrecisionSetEvents, req.BossControlEvents);
+            if (NativeControlState.CanObserve(req)) NaturalControls = new NativeControlState(req.ControlEvents, req.PrecisionSetEvents, req.BossControlEvents, req.VisibleAimEvents);
 
             BattleManager.Instance.semanubmanager.Disable();
             stopFrame = -1;

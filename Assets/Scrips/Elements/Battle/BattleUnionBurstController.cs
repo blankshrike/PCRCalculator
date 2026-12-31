@@ -50,11 +50,16 @@ namespace Elements.Battle
                 }
                 unitCtrl.lastCanReleaseSkill = ready;
 
-                if (unitCtrl.IsAutoOrUbExecTrying() && ready)
+                bool permission = ready && unitCtrl.IsAutoOrUbExecTrying();
+                MyGameCtrl.Instance?.NaturalControls?.ObserveVisibleAimCheck(unitCtrl, ready, permission, false);
+                if (permission)
                 {
                     unitCtrl.SetDirectionAuto();
                     unitCtrl.UpdateSkillTarget();
-                    if (unitCtrl.IsAutoOrUbExecTrying() && unitCtrl.JudgeSkillReadyAndIsMyTurn())
+                    bool recheckReady = unitCtrl.JudgeSkillReadyAndIsMyTurn();
+                    bool recheckPermission = recheckReady && unitCtrl.IsAutoOrUbExecTrying();
+                    MyGameCtrl.Instance?.NaturalControls?.ObserveVisibleAimCheck(unitCtrl, recheckReady, recheckPermission, true);
+                    if (recheckPermission)
                     {
                         unitCtrl.skillReleased = true;
                         battleManager.ChargeSkillTurn = eChargeSkillTurn.PLAYER;
@@ -129,6 +134,7 @@ namespace Elements.Battle
                 unitCtrl.lastCanReleaseSkill = ready;
                 bool permission = ready && unitCtrl.IsAutoOrUbExecTrying();
                 MyGameCtrl.Instance?.NaturalControls?.ObservePrecisionCheck(unitCtrl, ready, permission, false);
+                MyGameCtrl.Instance?.NaturalControls?.ObserveVisibleAimCheck(unitCtrl, ready, permission, false);
                 if (permission)
                 {
                     unitCtrl.SetDirectionAuto();
@@ -136,6 +142,7 @@ namespace Elements.Battle
                     bool recheckReady = unitCtrl.JudgeSkillReadyAndIsMyTurn();
                     bool recheckPermission = recheckReady && unitCtrl.IsAutoOrUbExecTrying();
                     MyGameCtrl.Instance?.NaturalControls?.ObservePrecisionCheck(unitCtrl, recheckReady, recheckPermission, true);
+                    MyGameCtrl.Instance?.NaturalControls?.ObserveVisibleAimCheck(unitCtrl, recheckReady, recheckPermission, true);
                     if (recheckPermission)
                     {
                         unitCtrl.skillReleased = true;

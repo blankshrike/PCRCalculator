@@ -11411,9 +11411,11 @@ this.updateCurColor();
 
             }
 
+            int hitTargetPartsIndex = (_damageData.Target?.Owner?.IsPartsBoss ?? false) ? _damageData.Target.Index : -1;
+            var hitSource = _damageData.Source ?? _damageData.StrikeBackSource;
             MyGameCtrl.Instance.BattleStats.RecordHitTrace(
                 this,
-                _damageData.Source ?? _damageData.StrikeBackSource,
+                hitSource,
                 _skill?.SkillId ?? 0,
                 _skill?.SkillName,
                 _actionId,
@@ -11421,8 +11423,16 @@ this.updateCurColor();
                 _damageData.DamageType,
                 _critical,
                 Hp,
-                (_damageData.Target?.Owner?.IsPartsBoss ?? false) ? _damageData.Target.Index : -1,
+                hitTargetPartsIndex,
                 _damageData.ActionType,
+                _damageData.IsSlipDamage);
+            MyGameCtrl.Instance?.NaturalControls?.ObserveSkillHit(
+                this,
+                hitSource,
+                _skill?.SkillId ?? 0,
+                _actionId,
+                num6,
+                hitTargetPartsIndex,
                 _damageData.IsSlipDamage);
 
             if (OnDamage2 != null)

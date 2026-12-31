@@ -304,6 +304,11 @@ namespace Elements.Battle
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
         public List<BossControlUbEvent> BossUbLifecycle { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<VisibleAimAudit> VisibleAimAudit { get; set; }
     }
 
     public class BattleTask
@@ -371,6 +376,11 @@ namespace Elements.Battle
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
         public List<BossControlRule> BossControlEvents { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<VisibleAimRule> VisibleAimEvents { get; set; }
         public bool NeedOnceResult { get; set; }
         public int RepeatCount { get; set; } = 1;
         public List<int> ActionProgressFrames { get; set; }
@@ -409,6 +419,7 @@ namespace Elements.Battle
                 ControlEvents = this.ControlEvents?.Select(r => r?.DeepClone()).ToList(),
                 PrecisionSetEvents = this.PrecisionSetEvents?.Select(r => r?.DeepClone()).ToList(),
                 BossControlEvents = this.BossControlEvents?.Select(r => r?.DeepClone()).ToList(),
+                VisibleAimEvents = this.VisibleAimEvents?.Select(r => r?.DeepClone()).ToList(),
                 Settings = this.Settings != null ? new GuildRandomData
                 {
                     DataName = this.Settings.DataName,

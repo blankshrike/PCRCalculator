@@ -1188,11 +1188,16 @@ namespace Elements
             Owner.SemanOnStartAction?.Invoke(Owner.UnitId, skillExecData.skillID);
             if (!Owner.battleManager.skipping)
                 Owner.NoSkipOnStartAction?.Invoke(Owner.UnitId, skillExecData);
+            int startActionId = skill.ActionParameters.FirstOrDefault()?.ActionId ?? 0;
             MyGameCtrl.Instance.BattleStats.RecordSkillExecStart(
                 Owner,
                 skillExecData.skillID,
                 skillExecData.skillName,
-                skill.ActionParameters.FirstOrDefault()?.ActionId ?? 0);
+                startActionId);
+            MyGameCtrl.Instance?.NaturalControls?.ObserveSkillCast(
+                Owner,
+                skillExecData.skillID,
+                startActionId);
             Owner.AppendStartSkill(skillId);
             //end added Scripts
 #if !REDUCE_ANALYSE
