@@ -147,6 +147,37 @@ namespace Elements.Battle
     }
 
     [Serializable]
+    public class TpActorData
+    {
+        public int TraceInstanceId { get; set; }
+        public int ObservedEngineInstanceId { get; set; }
+        public int UnitId { get; set; }
+        public bool IsOther { get; set; }
+        public bool IsSummonOrPhantom { get; set; }
+        public int LaneIndex { get; set; }
+        public int ObservedCurrentSkillId { get; set; }
+    }
+
+    [Serializable]
+    public class TpStateChangeData
+    {
+        public int Sequence { get; set; }
+        public int Frame { get; set; }
+        public int? RealFrame { get; set; }
+        public TpActorData Target { get; set; }
+        public TpActorData Source { get; set; }
+        public int? SetEnergyTypeValue { get; set; }
+        public string SetEnergyTypeName { get; set; }
+        public string WritePath { get; set; }
+        public double? Before { get; set; }
+        public double? Requested { get; set; }
+        public double? After { get; set; }
+        public double? AppliedDelta { get; set; }
+        public bool IsReadyBefore { get; set; }
+        public bool IsReadyAfter { get; set; }
+    }
+
+    [Serializable]
     public class AutoSemanTeacherPayloadData
     {
         public string ToggleProfile { get; set; }
@@ -182,6 +213,11 @@ namespace Elements.Battle
         public List<SkillExecEventData> SkillExecEvents { get; set; }
         public List<HitTraceEventData> HitTraceEvents { get; set; }
         public List<TpChangeEventData> TpChangeEvents { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<TpStateChangeData> TpStateChanges { get; set; }
         [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
 #if ENABLE_THREADING
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

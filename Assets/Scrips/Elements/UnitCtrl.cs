@@ -2281,20 +2281,50 @@ namespace Elements
         public DoubleWithEx Energy
         {
             get => energy;
-            private set
+            private set => AssignEnergy(value, null, null);
+        }
+
+        private DoubleWithEx energyValue = 0.0;
+
+        // Preserve the original raw setter semantics (no clamping, readiness reset or UI).
+        internal DoubleWithEx energy
+        {
+            get => energyValue;
+            set
             {
-                energyjudged = false;
-                energy = value.Min(UnitDefine.MAX_ENERGY).Max(0f).Select(BattleUtil.DoubleToPerMille, "tpPerMille");
-                if (!battleManager.skipping && unitUI != null)
-                    unitUI.SetTP((float)energy / UnitDefine.MAX_ENERGY);
-                //this.energy = (float)Mathf.Min((float)UnitDefine.MAX_ENERGY, Mathf.Max(0.0f, value));
-                /*if (EnergyChange == null)
-                    return;
-                EnergyChange(this);*/
+                var before = energyValue;
+                energyValue = value;
+                ObserveEnergyAssignment(before, value, value, null, null, "RawEnergy");
             }
         }
 
-        internal DoubleWithEx energy { get; set; } = 0.0;
+        private void AssignEnergy(DoubleWithEx value, eSetEnergyType? type, UnitCtrl source)
+        {
+            var before = energyValue;
+            energyjudged = false;
+            energyValue = value.Min(UnitDefine.MAX_ENERGY).Max(0f).Select(BattleUtil.DoubleToPerMille, "tpPerMille");
+            ObserveEnergyAssignment(before, value, energyValue, type, source,
+                type.HasValue ? "SetEnergy" : "EnergySetter");
+            if (!battleManager.skipping && unitUI != null)
+                unitUI.SetTP((float)energy / UnitDefine.MAX_ENERGY);
+        }
+
+        private static double? ObserveEnergyValue(DoubleWithEx value)
+        {
+#if !DONT_USE_EX
+            if (ReferenceEquals(value, null)) return null;
+#endif
+            return (double)value;
+        }
+
+        private void ObserveEnergyAssignment(DoubleWithEx before, DoubleWithEx requested,
+            DoubleWithEx after, eSetEnergyType? type, UnitCtrl source, string path)
+        {
+            var stats = MyGameCtrl.Instance?.BattleStats;
+            if (stats?.NeedsTpStateTrace() != true) return;
+            stats.RecordTpStateChange(this, source, type, path, ObserveEnergyValue(before),
+                ObserveEnergyValue(requested), ObserveEnergyValue(after));
+        }
 
         private static DoubleWithEx ZeroIfNull(DoubleWithEx value)
         {
@@ -5080,7 +5110,7 @@ this.updateCurColor();
             DoubleWithEx requestedEnergy = ZeroIfNull(energy);
 
             // 2. 执行赋值 (Setter 会自动处理 0~1000 的限制)
-            Energy = requestedEnergy;
+            AssignEnergy(requestedEnergy, type, source);
             DoubleWithEx newEnergy = Energy;
             var gameCtrl = MyGameCtrl.Instance;
             var battleStats = gameCtrl?.BattleStats;

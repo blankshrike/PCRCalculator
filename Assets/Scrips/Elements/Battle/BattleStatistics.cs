@@ -19,6 +19,7 @@ namespace Elements.Battle
         SkillReadyTrace = 1 << 6,
         AutoSemanTeacherTrace = 1 << 7,
         TpChangeTrace = 1 << 8,
+        TpStateTrace = 1 << 9,
         Simple = Core | UBTime,
         Full = Core | UBTime,
     }
@@ -43,6 +44,16 @@ namespace Elements.Battle
         public List<SkillExecEventData> SkillExecEvents { get; } = new List<SkillExecEventData>();
         public List<HitTraceEventData> HitTraceEvents { get; } = new List<HitTraceEventData>();
         public List<TpChangeEventData> TpChangeEvents { get; } = new List<TpChangeEventData>();
+        private readonly List<TpStateChangeData> tpStateChanges = new List<TpStateChangeData>();
+        private readonly Dictionary<UnitCtrl, int> tpInstanceIds =
+            new Dictionary<UnitCtrl, int>(new TpUnitReferenceComparer());
+
+        private sealed class TpUnitReferenceComparer : IEqualityComparer<UnitCtrl>
+        {
+            public bool Equals(UnitCtrl a, UnitCtrl b) => ReferenceEquals(a, b);
+            public int GetHashCode(UnitCtrl unit) =>
+                System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(unit);
+        }
 #if !ENABLE_THREADING
         public Dictionary<int, Dictionary<int, bool>> IsSkillReady
         {
@@ -85,6 +96,7 @@ namespace Elements.Battle
         public bool NeedsSkillReadyTrace() => LogLevel.HasFlag(BattleStatisticsLogLevel.SkillReadyTrace);
         public bool NeedsAutoSemanTeacherTrace() => LogLevel.HasFlag(BattleStatisticsLogLevel.AutoSemanTeacherTrace);
         public bool NeedsTpChangeTrace() => LogLevel.HasFlag(BattleStatisticsLogLevel.TpChangeTrace);
+        public bool NeedsTpStateTrace() => LogLevel.HasFlag(BattleStatisticsLogLevel.TpStateTrace);
 
         internal bool NeedsActionProgressSnapshots() => actionProgressRecorder != null;
 
@@ -600,6 +612,53 @@ namespace Elements.Battle
             });
         }
 
+        // IDs are per-battle reference identities, not engine UnitInstanceId, which
+        // is assigned after initialization. CurrentSkillId is context, not proof of causation.
+        private TpActorData DescribeTpActor(UnitCtrl unit)
+        {
+            if (ReferenceEquals(unit, null)) return null;
+            if (!tpInstanceIds.TryGetValue(unit, out var id))
+            {
+                id = tpInstanceIds.Count + 1;
+                tpInstanceIds.Add(unit, id);
+            }
+
+            return new TpActorData
+            {
+                TraceInstanceId = id,
+                ObservedEngineInstanceId = unit.UnitInstanceId,
+                UnitId = unit.UnitId,
+                IsOther = unit.IsOther,
+                IsSummonOrPhantom = unit.IsSummonOrPhantom,
+                LaneIndex = !unit.IsOther && !unit.IsSummonOrPhantom
+                    ? ResolvePlayerLaneIndex(unit) : -1,
+                ObservedCurrentSkillId = unit.CurrentSkillId
+            };
+        }
+
+        public void RecordTpStateChange(UnitCtrl target, UnitCtrl source, eSetEnergyType? type,
+            string path, double? before, double? requested, double? after)
+        {
+            if (!NeedsTpStateTrace() || ReferenceEquals(target, null)) return;
+            tpStateChanges.Add(new TpStateChangeData
+            {
+                Sequence = tpStateChanges.Count,
+                Frame = BattleHeaderController.CurrentFrameCount,
+                RealFrame = target.battleManager?.FrameCount,
+                Target = DescribeTpActor(target),
+                Source = DescribeTpActor(source),
+                SetEnergyTypeValue = type.HasValue ? (int?)type.Value : null,
+                SetEnergyTypeName = type?.ToString(),
+                WritePath = path,
+                Before = before,
+                Requested = requested,
+                After = after,
+                AppliedDelta = after - before,
+                IsReadyBefore = before >= UnitDefine.MAX_ENERGY,
+                IsReadyAfter = after >= UnitDefine.MAX_ENERGY
+            });
+        }
+
         public void RecordTpChange(
             UnitCtrl target,
             UnitCtrl source,
@@ -750,6 +809,8 @@ namespace Elements.Battle
             SkillExecEvents.Clear();
             HitTraceEvents.Clear();
             TpChangeEvents.Clear();
+            tpStateChanges.Clear();
+            tpInstanceIds.Clear();
             ActiveBuffDebuffEventIndexByToken.Clear();
             ActiveSkillExecEventIndexByUnitId.Clear();
         }
@@ -778,6 +839,7 @@ namespace Elements.Battle
                 SkillExecEvents = NeedsSkillExecMin() ? SkillExecEvents.ToList() : new List<SkillExecEventData>(),
                 HitTraceEvents = NeedsHitTrace() ? HitTraceEvents.ToList() : new List<HitTraceEventData>(),
                 TpChangeEvents = NeedsTpChangeTrace() ? TpChangeEvents.ToList() : new List<TpChangeEventData>(),
+                TpStateChanges = NeedsTpStateTrace() ? tpStateChanges.ToList() : null,
                 ActionProgress = actionProgressRecorder?.BuildData()
             };
 
