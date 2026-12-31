@@ -38,6 +38,7 @@ namespace PCRCalculatorServer
 
         [HttpPost("/simulate")]
         [PrecisionSetRequestFilter]
+        [BossControlRequestFilter]
         public async Task<BattleSimulationResponse[]> Simulate(BattleSimulationRequest[] battleRequest)
         {
             battleRequest ??= Array.Empty<BattleSimulationRequest>();
@@ -168,7 +169,9 @@ namespace PCRCalculatorServer
                         OptimizationFitness = GetOptimizationFitness(request),
                         ControlEventAudit = MyGameCtrl.Instance.NaturalControls?.GetAudit(),
                         ControlUbLifecycle = MyGameCtrl.Instance.NaturalControls?.GetLifecycle(),
-                        PrecisionSetAudit = MyGameCtrl.Instance.NaturalControls?.GetPrecisionAudit()
+                        PrecisionSetAudit = MyGameCtrl.Instance.NaturalControls?.GetPrecisionAudit(),
+                        BossControlEventAudit = MyGameCtrl.Instance.NaturalControls?.GetBossAudit(),
+                        BossUbLifecycle = MyGameCtrl.Instance.NaturalControls?.GetBossLifecycle()
                     };
 
                     if (request.IsGuildBattle && request.IsSemanMode)

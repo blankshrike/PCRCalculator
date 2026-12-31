@@ -63,6 +63,58 @@ namespace Elements.Battle
         public int Attempt { get; set; }
     }
 
+    // Opt-in natural SET/Auto rules anchored on a confirmed original Boss UB Started event.
+    public sealed class BossControlRule
+    {
+        public string RuleId { get; set; }
+        public string ActorKind { get; set; }
+        public int? BossUnitId { get; set; }
+        public int? UbOrdinal { get; set; }
+        public List<NativeControlChange> SetChanges { get; set; }
+        public bool? AutoEnabled { get; set; }
+        public BossControlRule DeepClone() => new BossControlRule
+        {
+            RuleId = RuleId, ActorKind = ActorKind, BossUnitId = BossUnitId, UbOrdinal = UbOrdinal,
+            SetChanges = SetChanges?.Select(c => c?.DeepClone()).ToList() ?? new List<NativeControlChange>(),
+            AutoEnabled = AutoEnabled
+        };
+    }
+
+    public sealed class BossControlAudit
+    {
+        public string RuleId { get; set; }
+        public string ActorKind { get; set; }
+        public int? RequestedBossUnitId { get; set; }
+        public int UbOrdinal { get; set; }
+        public string Status { get; set; }
+        public int? ActorUnitId { get; set; }
+        public int? ActorEnemyId { get; set; }
+        public int? ActorInstanceId { get; set; }
+        public int? Frame { get; set; }
+        public int? RealFrame { get; set; }
+        public int? Sequence { get; set; }
+        public int? TriggerFrame { get; set; }
+        public int? TriggerRealFrame { get; set; }
+        public int? TriggerSequence { get; set; }
+        public NativeControlSnapshot Before { get; set; }
+        public NativeControlSnapshot After { get; set; }
+        public List<string> ChangedKeys { get; set; }
+    }
+
+    public sealed class BossControlUbEvent
+    {
+        public string Phase { get; set; }
+        public string ActorKind { get; set; }
+        public int ActorUnitId { get; set; }
+        public int ActorEnemyId { get; set; }
+        public int ActorInstanceId { get; set; }
+        public int UbOrdinal { get; set; }
+        public int Frame { get; set; }
+        public int RealFrame { get; set; }
+        public int Sequence { get; set; }
+        public int Attempt { get; set; }
+    }
+
     // This research fixture is not a player-visible hit/cast trigger or direct UB tap.
     public sealed class PrecisionSetEvent
     {
@@ -119,24 +171,37 @@ namespace Elements.Battle
     {
         private readonly List<NativeControlRule> rules;
         private readonly PrecisionSetEvent precision;
+        private readonly bool observeBoss;
+        private readonly List<BossControlRule> bossRules;
         private PrecisionSetAudit precisionAudit;
         private readonly List<NativeControlAudit> audit = new List<NativeControlAudit>();
         private readonly List<NativeControlUbEvent> lifecycle = new List<NativeControlUbEvent>();
         private readonly HashSet<string> applied = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<BossControlAudit> bossAudit = new List<BossControlAudit>();
+        private readonly List<BossControlUbEvent> bossLifecycle = new List<BossControlUbEvent>();
+        private readonly HashSet<string> appliedBoss = new HashSet<string>(StringComparer.Ordinal);
         private UnitCtrl[] slots = Array.Empty<UnitCtrl>();
         private int[] counts = Array.Empty<int>();
         private int[] attempts = Array.Empty<int>();
         private bool[] ordinalUncertain = Array.Empty<bool>();
+        private UnitCtrl bossSlot;
+        private int bossInstanceId;
+        private bool bossAmbiguous;
+        private int bossCount;
+        private int bossAttempt;
+        private bool bossOrdinalUncertain;
         private int sequence;
         // The only start witness accepted is StartAction returning success within
         // OnCutInEnd's successful ConsumeEnergy -> SetState(SKILL_1) call.
         private UnitCtrl activeCommit;
         private bool successfulStart;
 
-        public NativeControlState(IEnumerable<NativeControlRule> rules, IEnumerable<PrecisionSetEvent> precisionEvents = null)
+        public NativeControlState(IEnumerable<NativeControlRule> rules, IEnumerable<PrecisionSetEvent> precisionEvents = null, IEnumerable<BossControlRule> bossRules = null)
         {
             this.rules = (rules ?? Enumerable.Empty<NativeControlRule>()).Select(r => r.DeepClone()).ToList();
             precision = precisionEvents?.SingleOrDefault()?.DeepClone();
+            observeBoss = bossRules != null;
+            this.bossRules = (bossRules ?? Enumerable.Empty<BossControlRule>()).Select(r => r.DeepClone()).ToList();
         }
 
         private static string ObservationError(BattleSimulationRequest request)
@@ -155,12 +220,13 @@ namespace Elements.Battle
         }
 
         public static bool CanObserve(BattleSimulationRequest request) =>
-            (request.ControlEvents != null || request.PrecisionSetEvents?.Count > 0) && ObservationError(request) == null;
+            (request.ControlEvents != null || request.PrecisionSetEvents?.Count > 0 || request.BossControlEvents != null) && ObservationError(request) == null;
 
         public static string Validate(BattleSimulationRequest request)
         {
             bool precise = request.PrecisionSetEvents?.Count > 0;
-            if ((request.ControlEvents == null || request.ControlEvents.Count == 0) && !precise) return null;
+            bool hasBoss = request.BossControlEvents != null;
+            if ((request.ControlEvents == null || request.ControlEvents.Count == 0) && !precise && !hasBoss) return null;
             var error = ObservationError(request);
             if (error != null) return error;
             var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -190,6 +256,27 @@ namespace Elements.Battle
                     request.SetToggles?.Count != 5)
                     return "PrecisionSetEvents has invalid fixture ID, mode, phase, lane, frame, SET value, or initial toggles.";
             }
+            if (hasBoss)
+            {
+                foreach (var rule in request.BossControlEvents)
+                {
+                    if (rule == null || string.IsNullOrWhiteSpace(rule.RuleId) || !ids.Add(rule.RuleId))
+                        return "BossControlEvents requires unique nonempty RuleId.";
+                    if (rule.ActorKind != "boss")
+                        return "BossControlEvents requires ActorKind='boss'.";
+                    if (!rule.UbOrdinal.HasValue || rule.UbOrdinal.Value < 1)
+                        return "BossControlEvents has invalid UB ordinal.";
+                    if (rule.BossUnitId.HasValue && rule.BossUnitId.Value < 1)
+                        return "BossControlEvents has invalid BossUnitId.";
+                    if ((rule.SetChanges == null || rule.SetChanges.Count == 0) && !rule.AutoEnabled.HasValue)
+                        return "BossControlEvents requires an explicit SET or Auto change.";
+                    var lanes = new HashSet<int>();
+                    foreach (var change in rule.SetChanges ?? new List<NativeControlChange>())
+                        if (change == null || !change.Lane.HasValue || change.Lane.Value < 0 ||
+                            change.Lane.Value >= 5 || !change.Enabled.HasValue || !lanes.Add(change.Lane.Value))
+                            return "BossControlEvents has invalid or duplicate target lane/change.";
+                }
+            }
             return null;
         }
 
@@ -201,6 +288,52 @@ namespace Elements.Battle
             counts = new int[slots.Length];
             attempts = new int[slots.Length];
             ordinalUncertain = new bool[slots.Length];
+        }
+
+        public void CaptureBoss(UnitCtrl bossUnit, List<UnitCtrl> enemyList)
+        {
+            if (!observeBoss) return;
+            bossSlot = null;
+            bossInstanceId = 0;
+            bossAmbiguous = false;
+            bossCount = 0;
+            bossAttempt = 0;
+            bossOrdinalUncertain = false;
+            var bosses = (enemyList ?? new List<UnitCtrl>())
+                .Where(e => e != null && e.IsOther && !e.IsSummonOrPhantom && e.IsBoss)
+                .ToList();
+            if (bosses.Count > 1)
+            {
+                bossAmbiguous = true;
+                return;
+            }
+            if (bossUnit != null && bossUnit.IsOther && !bossUnit.IsSummonOrPhantom && bossUnit.IsBoss
+                && bosses.Any(e => ReferenceEquals(e, bossUnit)))
+            {
+                bossSlot = bossUnit;
+                bossInstanceId = 1;
+            }
+            else if (bosses.Count == 1)
+            {
+                bossSlot = bosses[0];
+                bossInstanceId = 1;
+            }
+        }
+
+        private bool IsBossSlot(UnitCtrl actor) =>
+            observeBoss && !bossAmbiguous && bossSlot != null && ReferenceEquals(bossSlot, actor);
+
+        private BossControlUbEvent RecordBoss(string phase, UnitCtrl actor, int ordinal)
+        {
+            var ev = new BossControlUbEvent
+            {
+                Phase = phase, ActorKind = "boss", ActorUnitId = actor.UnitId,
+                ActorEnemyId = actor.enemyId, ActorInstanceId = bossInstanceId,
+                UbOrdinal = ordinal, Frame = BattleHeaderController.CurrentFrameCount,
+                RealFrame = actor.battleManager.FrameCount, Sequence = ++sequence, Attempt = bossAttempt
+            };
+            bossLifecycle.Add(ev);
+            return ev;
         }
 
         private int Lane(UnitCtrl actor)
@@ -245,18 +378,35 @@ namespace Elements.Battle
         public void Selected(UnitCtrl actor)
         {
             int lane = Lane(actor);
-            if (lane < 0) return;
-            ++attempts[lane];
-            Record("Selected", lane, actor, counts[lane] + 1);
+            if (lane >= 0)
+            {
+                ++attempts[lane];
+                Record("Selected", lane, actor, counts[lane] + 1);
+                return;
+            }
+            if (IsBossSlot(actor))
+            {
+                ++bossAttempt;
+                RecordBoss("Selected", actor, bossCount + 1);
+            }
         }
 
         public void Committed(UnitCtrl actor)
         {
             int lane = Lane(actor);
-            if (lane < 0) return;
-            activeCommit = actor;
-            successfulStart = false;
-            Record("Committed", lane, actor, counts[lane] + 1);
+            if (lane >= 0)
+            {
+                activeCommit = actor;
+                successfulStart = false;
+                Record("Committed", lane, actor, counts[lane] + 1);
+                return;
+            }
+            if (IsBossSlot(actor))
+            {
+                activeCommit = actor;
+                successfulStart = false;
+                RecordBoss("Committed", actor, bossCount + 1);
+            }
         }
 
         public void ObserveSuccessfulStart(UnitCtrl actor)
@@ -267,25 +417,68 @@ namespace Elements.Battle
         public void Complete(UnitCtrl actor)
         {
             int lane = Lane(actor);
-            if (lane < 0 || !ReferenceEquals(activeCommit, actor)) return;
+            if (lane >= 0)
+            {
+                if (!ReferenceEquals(activeCommit, actor)) return;
+                activeCommit = null;
+                if (!successfulStart || actor.CurrentState != UnitCtrl.ActionState.SKILL_1 ||
+                    actor.CurrentSkillId != actor.UnionBurstSkillId)
+                {
+                    Record("StartUnconfirmed", lane, actor, counts[lane] + 1);
+                    ordinalUncertain[lane] = true;
+                    return; // No control can fire on an unconfirmed or asynchronous skill start.
+                }
+                successfulStart = false;
+                int ordinal = ++counts[lane];
+                var start = Record(ordinalUncertain[lane] ? "StartedOrdinalUncertain" : "Started", lane, actor, ordinal);
+                // Once an earlier committed UB lacks a start witness, later successful-start
+                // ordinals cannot safely be associated with the requested natural UB ordinal.
+                if (ordinalUncertain[lane]) return;
+                // Multiple rules on the same confirmed event execute in request order.
+                foreach (var rule in rules)
+                {
+                    if (rule.ActorLane != lane || rule.UbOrdinal != ordinal || !applied.Add(rule.RuleId)) continue;
+                    var before = Snapshot();
+                    foreach (var change in rule.SetChanges)
+                        slots[change.Lane.Value].pressing = change.Enabled.Value;
+                    if (rule.AutoEnabled.HasValue)
+                        MyGameCtrl.Instance.IsAutoMode = rule.AutoEnabled.Value;
+                    var after = Snapshot();
+                    if (precisionAudit?.Status == "Accepted" && precisionAudit.SelectedSequence == null &&
+                        !after.Set[precisionAudit.Lane]) precisionAudit.PermissionContinuity = false;
+                    var changed = new List<string>();
+                    for (int i = 0; i < slots.Length; i++)
+                        if (before.Set[i] != after.Set[i]) changed.Add($"Set[{i}]");
+                    if (before.Auto != after.Auto) changed.Add("Auto");
+                    audit.Add(new NativeControlAudit
+                    {
+                        RuleId = rule.RuleId, ActorLane = lane, UbOrdinal = ordinal, Status = "Reached",
+                        ActorUnitId = actor.UnitId, Frame = BattleHeaderController.CurrentFrameCount,
+                        RealFrame = actor.battleManager.FrameCount, Sequence = ++sequence,
+                        TriggerFrame = start.Frame, TriggerRealFrame = start.RealFrame,
+                        TriggerSequence = start.Sequence, Before = before, After = after, ChangedKeys = changed
+                    });
+                }
+                return;
+            }
+            if (!IsBossSlot(actor) || !ReferenceEquals(activeCommit, actor)) return;
             activeCommit = null;
             if (!successfulStart || actor.CurrentState != UnitCtrl.ActionState.SKILL_1 ||
                 actor.CurrentSkillId != actor.UnionBurstSkillId)
             {
-                Record("StartUnconfirmed", lane, actor, counts[lane] + 1);
-                ordinalUncertain[lane] = true;
-                return; // No control can fire on an unconfirmed or asynchronous skill start.
+                RecordBoss("StartUnconfirmed", actor, bossCount + 1);
+                bossOrdinalUncertain = true;
+                return;
             }
             successfulStart = false;
-            int ordinal = ++counts[lane];
-            var start = Record(ordinalUncertain[lane] ? "StartedOrdinalUncertain" : "Started", lane, actor, ordinal);
-            // Once an earlier committed UB lacks a start witness, later successful-start
-            // ordinals cannot safely be associated with the requested natural UB ordinal.
-            if (ordinalUncertain[lane]) return;
-            // Multiple rules on the same confirmed event execute in request order.
-            foreach (var rule in rules)
+            int bossOrdinal = ++bossCount;
+            var bossStart = RecordBoss(bossOrdinalUncertain ? "StartedOrdinalUncertain" : "Started", actor, bossOrdinal);
+            if (bossOrdinalUncertain) return;
+            foreach (var rule in bossRules)
             {
-                if (rule.ActorLane != lane || rule.UbOrdinal != ordinal || !applied.Add(rule.RuleId)) continue;
+                if (rule.UbOrdinal != bossOrdinal ||
+                    (rule.BossUnitId.HasValue && rule.BossUnitId.Value != actor.UnitId) ||
+                    !appliedBoss.Add(rule.RuleId)) continue;
                 var before = Snapshot();
                 foreach (var change in rule.SetChanges)
                     slots[change.Lane.Value].pressing = change.Enabled.Value;
@@ -298,13 +491,15 @@ namespace Elements.Battle
                 for (int i = 0; i < slots.Length; i++)
                     if (before.Set[i] != after.Set[i]) changed.Add($"Set[{i}]");
                 if (before.Auto != after.Auto) changed.Add("Auto");
-                audit.Add(new NativeControlAudit
+                bossAudit.Add(new BossControlAudit
                 {
-                    RuleId = rule.RuleId, ActorLane = lane, UbOrdinal = ordinal, Status = "Reached",
-                    ActorUnitId = actor.UnitId, Frame = BattleHeaderController.CurrentFrameCount,
-                    RealFrame = actor.battleManager.FrameCount, Sequence = ++sequence,
-                    TriggerFrame = start.Frame, TriggerRealFrame = start.RealFrame,
-                    TriggerSequence = start.Sequence, Before = before, After = after, ChangedKeys = changed
+                    RuleId = rule.RuleId, ActorKind = "boss", RequestedBossUnitId = rule.BossUnitId,
+                    UbOrdinal = bossOrdinal, Status = "Reached",
+                    ActorUnitId = actor.UnitId, ActorEnemyId = actor.enemyId, ActorInstanceId = bossInstanceId,
+                    Frame = BattleHeaderController.CurrentFrameCount, RealFrame = actor.battleManager.FrameCount,
+                    Sequence = ++sequence, TriggerFrame = bossStart.Frame,
+                    TriggerRealFrame = bossStart.RealFrame, TriggerSequence = bossStart.Sequence,
+                    Before = before, After = after, ChangedKeys = changed
                 });
             }
         }
@@ -381,5 +576,27 @@ namespace Elements.Battle
             return result;
         }
         public List<NativeControlUbEvent> GetLifecycle() => lifecycle.ToList();
+
+        public List<BossControlAudit> GetBossAudit()
+        {
+            if (!observeBoss) return null;
+            var result = bossAudit.ToList();
+            foreach (var rule in bossRules.Where(r => !appliedBoss.Contains(r.RuleId)))
+            {
+                string status = (bossSlot == null || bossAmbiguous)
+                    ? "BossSlotUnavailable"
+                    : (rule.BossUnitId.HasValue && rule.BossUnitId.Value != bossSlot.UnitId)
+                        ? "BossUnitIdMismatch"
+                        : "Unreached";
+                result.Add(new BossControlAudit
+                {
+                    RuleId = rule.RuleId, ActorKind = "boss", RequestedBossUnitId = rule.BossUnitId,
+                    UbOrdinal = rule.UbOrdinal.Value, Status = status, ChangedKeys = new List<string>()
+                });
+            }
+            return result;
+        }
+
+        public List<BossControlUbEvent> GetBossLifecycle() => observeBoss ? bossLifecycle.ToList() : null;
     }
 }

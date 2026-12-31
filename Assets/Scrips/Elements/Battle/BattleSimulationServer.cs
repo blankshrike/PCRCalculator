@@ -294,6 +294,16 @@ namespace Elements.Battle
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
         public List<PrecisionSetAudit> PrecisionSetAudit { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<BossControlAudit> BossControlEventAudit { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<BossControlUbEvent> BossUbLifecycle { get; set; }
     }
 
     public class BattleTask
@@ -356,6 +366,11 @@ namespace Elements.Battle
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 #endif
         public List<PrecisionSetEvent> PrecisionSetEvents { get; set; }
+        [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+#if ENABLE_THREADING
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+#endif
+        public List<BossControlRule> BossControlEvents { get; set; }
         public bool NeedOnceResult { get; set; }
         public int RepeatCount { get; set; } = 1;
         public List<int> ActionProgressFrames { get; set; }
@@ -393,6 +408,7 @@ namespace Elements.Battle
                 SetToggles = this.SetToggles?.ToList(),
                 ControlEvents = this.ControlEvents?.Select(r => r?.DeepClone()).ToList(),
                 PrecisionSetEvents = this.PrecisionSetEvents?.Select(r => r?.DeepClone()).ToList(),
+                BossControlEvents = this.BossControlEvents?.Select(r => r?.DeepClone()).ToList(),
                 Settings = this.Settings != null ? new GuildRandomData
                 {
                     DataName = this.Settings.DataName,

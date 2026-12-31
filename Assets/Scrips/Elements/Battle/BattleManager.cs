@@ -5106,6 +5106,7 @@ namespace Elements.Battle
                 // ISSUE: explicit non-virtual call
                 (battleManager.EnemyList)[index].WaveStartProcess(true);
             }
+            MyGameCtrl.Instance.NaturalControls?.CaptureBoss(battleManager.BossUnit, battleManager.EnemyList);
             for (int index = 0; index < (tempData.extra_effect_cnt); ++index)
             {
                 var hiddenEnemy = (MyGameCtrl.Instance.extraEffectEnemyUnitCtrl)[index];
