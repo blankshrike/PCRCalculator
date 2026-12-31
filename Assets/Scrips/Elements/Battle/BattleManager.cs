@@ -1098,6 +1098,7 @@ namespace Elements.Battle
                unitSpineControllerList.ForEach(spineCtrl => spineCtrl.RealLateUpdate());
 #endif
             scriptMgr?.Update();
+            MyGameCtrl.Instance?.NaturalControls?.BeforeUbSelection(BattleHeaderController.CurrentFrameCount, FrameCount);
             battleUnionBurstController.TryExecUnionBurst();
             IsPausingEffectSkippedInThisFrame = false;
             IsTalentBonusEffectPlaying = false;

@@ -63,9 +63,63 @@ namespace Elements.Battle
         public int Attempt { get; set; }
     }
 
+    // This research fixture is not a player-visible hit/cast trigger or direct UB tap.
+    public sealed class PrecisionSetEvent
+    {
+        public string RequestId { get; set; }
+        public string Mode { get; set; }
+        public string Phase { get; set; }
+        public int? Lane { get; set; }
+        public int? Frame { get; set; }
+        public bool? Enabled { get; set; }
+        public PrecisionSetEvent DeepClone() => new PrecisionSetEvent
+        { RequestId = RequestId, Mode = Mode, Phase = Phase, Lane = Lane, Frame = Frame, Enabled = Enabled };
+    }
+
+    public sealed class PrecisionSetCheck
+    {
+        public int Frame { get; set; }
+        public int RealFrame { get; set; }
+        public bool Ready { get; set; }
+        public bool Permission { get; set; }
+        public bool PermissionEvaluated { get; set; }
+        public bool Recheck { get; set; }
+    }
+
+    public sealed class PrecisionSetAudit
+    {
+        public string RequestId { get; set; }
+        public string Mode { get; set; }
+        public string Phase { get; set; }
+        public int Lane { get; set; }
+        public int TargetFrame { get; set; }
+        public string Status { get; set; }
+        public int? Frame { get; set; }
+        public int? RealFrame { get; set; }
+        public int? Sequence { get; set; }
+        public int? ActorUnitId { get; set; }
+        public int? ExpectedUbOrdinal { get; set; }
+        public double? TpBefore { get; set; }
+        public NativeControlSnapshot Before { get; set; }
+        public NativeControlSnapshot After { get; set; }
+        public List<string> ChangedKeys { get; set; } = new List<string>();
+        public bool? PermissionContinuity { get; set; }
+        public PrecisionSetCheck FirstCheck { get; set; }
+        public PrecisionSetCheck LastCheck { get; set; }
+        public PrecisionSetCheck LastRecheck { get; set; }
+        public int? LinkedAttempt { get; set; }
+        public int? SelectedSequence { get; set; }
+        public int? CommittedSequence { get; set; }
+        public int? StartedSequence { get; set; }
+        public int? UnconfirmedSequence { get; set; }
+        public NativeControlSnapshot SelectionPermission { get; set; }
+    }
+
     internal sealed class NativeControlState
     {
         private readonly List<NativeControlRule> rules;
+        private readonly PrecisionSetEvent precision;
+        private PrecisionSetAudit precisionAudit;
         private readonly List<NativeControlAudit> audit = new List<NativeControlAudit>();
         private readonly List<NativeControlUbEvent> lifecycle = new List<NativeControlUbEvent>();
         private readonly HashSet<string> applied = new HashSet<string>(StringComparer.Ordinal);
@@ -79,9 +133,10 @@ namespace Elements.Battle
         private UnitCtrl activeCommit;
         private bool successfulStart;
 
-        public NativeControlState(IEnumerable<NativeControlRule> rules)
+        public NativeControlState(IEnumerable<NativeControlRule> rules, IEnumerable<PrecisionSetEvent> precisionEvents = null)
         {
-            this.rules = rules.Select(r => r.DeepClone()).ToList();
+            this.rules = (rules ?? Enumerable.Empty<NativeControlRule>()).Select(r => r.DeepClone()).ToList();
+            precision = precisionEvents?.SingleOrDefault()?.DeepClone();
         }
 
         private static string ObservationError(BattleSimulationRequest request)
@@ -100,15 +155,16 @@ namespace Elements.Battle
         }
 
         public static bool CanObserve(BattleSimulationRequest request) =>
-            request.ControlEvents != null && ObservationError(request) == null;
+            (request.ControlEvents != null || request.PrecisionSetEvents?.Count > 0) && ObservationError(request) == null;
 
         public static string Validate(BattleSimulationRequest request)
         {
-            if (request.ControlEvents == null || request.ControlEvents.Count == 0) return null;
+            bool precise = request.PrecisionSetEvents?.Count > 0;
+            if ((request.ControlEvents == null || request.ControlEvents.Count == 0) && !precise) return null;
             var error = ObservationError(request);
             if (error != null) return error;
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var rule in request.ControlEvents)
+            foreach (var rule in request.ControlEvents ?? new List<NativeControlRule>())
             {
                 if (rule == null || string.IsNullOrWhiteSpace(rule.RuleId) || !ids.Add(rule.RuleId))
                     return "ControlEvents requires unique nonempty RuleId.";
@@ -122,6 +178,17 @@ namespace Elements.Battle
                     if (change == null || !change.Lane.HasValue || change.Lane.Value < 0 ||
                         change.Lane.Value >= 5 || !change.Enabled.HasValue || !lanes.Add(change.Lane.Value))
                         return "ControlEvents has invalid or duplicate target lane/change.";
+            }
+            if (precise)
+            {
+                if (request.PrecisionSetEvents.Count != 1) return "PrecisionSetEvents requires exactly one event.";
+                var p = request.PrecisionSetEvents[0];
+                if (p == null || string.IsNullOrWhiteSpace(p.RequestId) || !ids.Add(p.RequestId) ||
+                    p.Mode != "logical-frame-fixture-v1" || p.Phase != "AfterUpdatesBeforeUBSelection" ||
+                    p.Lane == null || p.Lane.Value < 0 || p.Lane.Value >= 5 || p.Frame == null ||
+                    p.Frame.Value < 1 || p.Frame.Value >= (long)request.BattleTime * 60 || p.Enabled != true ||
+                    request.SetToggles?.Count != 5)
+                    return "PrecisionSetEvents has invalid fixture ID, mode, phase, lane, frame, SET value, or initial toggles.";
             }
             return null;
         }
@@ -153,6 +220,25 @@ namespace Elements.Battle
                 Sequence = ++sequence, Attempt = attempts[lane]
             };
             lifecycle.Add(ev);
+            // Link observations only. Permission may also have come from Auto, an ordinary rule,
+            // or a later state change; this is not causal proof of an actual player's operation.
+            if (precisionAudit?.Status == "Accepted" && precisionAudit.Lane == lane &&
+                precisionAudit.ExpectedUbOrdinal == ordinal)
+            {
+                if (phase == "Selected" && precisionAudit.SelectedSequence == null)
+                {
+                    precisionAudit.LinkedAttempt = ev.Attempt;
+                    precisionAudit.SelectedSequence = ev.Sequence;
+                    precisionAudit.SelectionPermission = Snapshot();
+                }
+                if (precisionAudit.LinkedAttempt == ev.Attempt)
+                {
+                    if (phase == "Committed") precisionAudit.CommittedSequence = ev.Sequence;
+                    if (phase == "Started") precisionAudit.StartedSequence = ev.Sequence;
+                    if (phase == "StartUnconfirmed" || phase == "StartedOrdinalUncertain")
+                        precisionAudit.UnconfirmedSequence = ev.Sequence;
+                }
+            }
             return ev;
         }
 
@@ -206,6 +292,8 @@ namespace Elements.Battle
                 if (rule.AutoEnabled.HasValue)
                     MyGameCtrl.Instance.IsAutoMode = rule.AutoEnabled.Value;
                 var after = Snapshot();
+                if (precisionAudit?.Status == "Accepted" && precisionAudit.SelectedSequence == null &&
+                    !after.Set[precisionAudit.Lane]) precisionAudit.PermissionContinuity = false;
                 var changed = new List<string>();
                 for (int i = 0; i < slots.Length; i++)
                     if (before.Set[i] != after.Set[i]) changed.Add($"Set[{i}]");
@@ -219,6 +307,61 @@ namespace Elements.Battle
                     TriggerSequence = start.Sequence, Before = before, After = after, ChangedKeys = changed
                 });
             }
+        }
+
+        // Called exactly once per update phase at the original UB selection boundary.
+        // A logical frame can span multiple real frames during animation; latch once only.
+        public void BeforeUbSelection(int frame, int realFrame)
+        {
+            if (precision == null || precisionAudit != null || frame < precision.Frame.Value) return;
+            var a = new PrecisionSetAudit
+            {
+                RequestId = precision.RequestId, Mode = precision.Mode, Phase = precision.Phase,
+                Lane = precision.Lane.Value, TargetFrame = precision.Frame.Value,
+                Frame = frame, RealFrame = realFrame, Sequence = ++sequence
+            };
+            precisionAudit = a;
+            if (frame != a.TargetFrame) { a.Status = "Expired"; return; }
+            if (slots.Length != 5 || Lane(slots[a.Lane]) != a.Lane)
+            { a.Status = "RejectedSlotUnavailable"; return; }
+            var actor = slots[a.Lane];
+            a.ActorUnitId = actor.UnitId;
+            a.ExpectedUbOrdinal = counts[a.Lane] + 1;
+            a.Before = Snapshot();
+            a.After = Snapshot();
+            a.TpBefore = (double)actor.Energy;
+            var last = lifecycle.LastOrDefault(e => e.ActorLane == a.Lane);
+            if (actor.IsDead || ordinalUncertain[a.Lane] || last?.Phase == "Selected" || last?.Phase == "Committed")
+            { a.Status = "RejectedActorUnavailableOrPending"; return; }
+            if (actor.pressing) { a.Status = "NoOpAlreadySet"; return; }
+            // SET is persistent permission, not a forced StartCutIn, a TP write, or one-shot tap.
+            actor.pressing = true;
+            a.After = Snapshot();
+            a.Status = "Accepted";
+            a.PermissionContinuity = true;
+            a.ChangedKeys.Add($"Set[{a.Lane}]");
+        }
+
+        // Log the return values from the two existing natural readiness/permission checks;
+        // never call readiness or target refresh again merely to obtain evidence.
+        public void ObservePrecisionCheck(UnitCtrl actor, bool ready, bool permission, bool recheck)
+        {
+            var a = precisionAudit;
+            if (a?.Status != "Accepted" || a.SelectedSequence != null || Lane(actor) != a.Lane) return;
+            var c = new PrecisionSetCheck { Frame = BattleHeaderController.CurrentFrameCount,
+                RealFrame = actor.battleManager.FrameCount, Ready = ready,
+                Permission = permission, PermissionEvaluated = ready, Recheck = recheck };
+            if (a.FirstCheck == null) a.FirstCheck = c;
+            if (recheck) a.LastRecheck = c;
+            else a.LastCheck = c;
+        }
+
+        public List<PrecisionSetAudit> GetPrecisionAudit()
+        {
+            if (precision == null) return null;
+            return new List<PrecisionSetAudit> { precisionAudit ?? new PrecisionSetAudit
+            { RequestId = precision.RequestId, Mode = precision.Mode, Phase = precision.Phase,
+              Lane = precision.Lane.Value, TargetFrame = precision.Frame.Value, Status = "Unreached" } };
         }
 
         private NativeControlSnapshot Snapshot() => new NativeControlSnapshot

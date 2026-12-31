@@ -127,11 +127,16 @@ namespace Elements.Battle
                 if (ready && !unitCtrl.lastCanReleaseSkill && hasCurrentFrameAutoPoint)
                     unitCtrl.critPoint.hasRepeatedPressCandidate = true;
                 unitCtrl.lastCanReleaseSkill = ready;
-                if (ready && unitCtrl.IsAutoOrUbExecTrying())
+                bool permission = ready && unitCtrl.IsAutoOrUbExecTrying();
+                MyGameCtrl.Instance?.NaturalControls?.ObservePrecisionCheck(unitCtrl, ready, permission, false);
+                if (permission)
                 {
                     unitCtrl.SetDirectionAuto();
                     unitCtrl.UpdateSkillTarget();
-                    if (unitCtrl.JudgeSkillReadyAndIsMyTurn() && unitCtrl.IsAutoOrUbExecTrying())
+                    bool recheckReady = unitCtrl.JudgeSkillReadyAndIsMyTurn();
+                    bool recheckPermission = recheckReady && unitCtrl.IsAutoOrUbExecTrying();
+                    MyGameCtrl.Instance?.NaturalControls?.ObservePrecisionCheck(unitCtrl, recheckReady, recheckPermission, true);
+                    if (recheckPermission)
                     {
                         unitCtrl.skillReleased = true;
                         battleManager.ChargeSkillTurn = eChargeSkillTurn.PLAYER;
