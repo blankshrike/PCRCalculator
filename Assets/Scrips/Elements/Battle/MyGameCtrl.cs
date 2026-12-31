@@ -19,6 +19,7 @@ namespace Elements
 {
     public class MyGameCtrl : MonoBehaviour
     {
+        internal NativeControlState NaturalControls { get; private set; }
 #if ENABLE_THREADING
         [ThreadStatic]
 #endif
@@ -544,8 +545,13 @@ namespace Elements
         // Start battle using parameters from server request, do not rely on MainManager
         public void StartByServer(Elements.Battle.BattleSimulationRequest req)
         {
+            // Reset before validation, including failed or absent-control requests.
+            NaturalControls = null;
             if (req?.PlayerList == null || req.PlayerList.Count == 0)
                 throw new ArgumentException("战斗请求必须包含至少一名我方角色。", nameof(req));
+            string controlError = NativeControlState.Validate(req);
+            if (controlError != null) throw new ArgumentException(controlError, nameof(req));
+            if (NativeControlState.CanObserve(req)) NaturalControls = new NativeControlState(req.ControlEvents);
 
             BattleManager.Instance.semanubmanager.Disable();
             stopFrame = -1;

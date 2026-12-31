@@ -41,11 +41,36 @@ namespace PCRCalculatorServer
         {
             battleRequest ??= Array.Empty<BattleSimulationRequest>();
 
+            // Validate before RepeatCount normalization/expansion. Invalid rows never dispatch.
+            var invalid = new Dictionary<int, string>();
+            for (int i = 0; i < battleRequest.Length; i++)
+            {
+                if (battleRequest[i] == null) continue;
+                string error = NativeControlState.Validate(battleRequest[i]);
+                if (error != null)
+                {
+                    invalid[i] = error;
+                    battleRequest[i] = null;
+                }
+                else if (battleRequest[i].ControlEvents?.Count == 0 &&
+                         !NativeControlState.CanObserve(battleRequest[i]))
+                {
+                    // Empty list is legacy outside the opt-in observation scope.
+                    // Normalize before ExpandRequests changes RepeatCount.
+                    battleRequest[i].ControlEvents = null;
+                }
+            }
             var (expandedRequests, requestMap, groupSizes) = ExpandRequests(battleRequest);
+            BattleSimulationResponse[] Finish(BattleSimulationResponse[] expanded)
+            {
+                var aggregated = AggregateResponses(battleRequest.Length, groupSizes, requestMap, expanded);
+                foreach (var pair in invalid) aggregated[pair.Key] = CreateFailedResponse(pair.Value);
+                return aggregated;
+            }
 
             if (expandedRequests.Count == 0)
             {
-                return AggregateResponses(battleRequest.Length, groupSizes, requestMap, Array.Empty<BattleSimulationResponse>());
+                return Finish(Array.Empty<BattleSimulationResponse>());
             }
 
             if (serverOptions.DebugMode)
@@ -139,7 +164,9 @@ namespace PCRCalculatorServer
                         TeamSkill = GuildManager.Instance.GetFinalTeamSkillNodeDescription(),
                         Result = battleResult,
                         OnceResult = onceResult,
-                        OptimizationFitness = GetOptimizationFitness(request)
+                        OptimizationFitness = GetOptimizationFitness(request),
+                        ControlEventAudit = MyGameCtrl.Instance.NaturalControls?.GetAudit(),
+                        ControlUbLifecycle = MyGameCtrl.Instance.NaturalControls?.GetLifecycle()
                     };
 
                     if (request.IsGuildBattle && request.IsSemanMode)
@@ -178,7 +205,7 @@ namespace PCRCalculatorServer
                 for (var i = 0; i < expandedRequests.Count; ++i)
                     sema.WaitOne();
             });
-            return AggregateResponses(battleRequest.Length, groupSizes, requestMap, response);
+            return Finish(response);
         }
 
         private static (List<BattleSimulationRequest> ExpandedRequests, List<int> RequestMap, int[] GroupSizes) ExpandRequests(BattleSimulationRequest[] battleRequest)

@@ -13233,6 +13233,7 @@ this.updateCurColor();
             else if (unitActionController.StartAction(UnionBurstSkillId)){
                 BattleManager.Instance.TriggerUnionBurstSeal(IsOther);
                 AppendCoroutine(updateSkill1(), ePauseType.SYSTEM, this);
+                MyGameCtrl.Instance.NaturalControls?.ObserveSuccessfulStart(this);
             }
             else
                 SetState(ActionState.IDLE);
@@ -15080,6 +15081,7 @@ this.updateCurColor();
 
         public void StartCutIn()
         {
+            MyGameCtrl.Instance.NaturalControls?.Selected(this);
             battleManager.semanubmanager.UbExecCallback(battleManager.UnitList.IndexOf(this));
             battleManager.ubmanager.UbExecCallback(this, battleManager.UnitList.IndexOf(this));
             battleManager.scriptMgr?.UbExecCallback(UnitId);

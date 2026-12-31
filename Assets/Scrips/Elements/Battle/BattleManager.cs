@@ -2521,7 +2521,11 @@ namespace Elements.Battle
             if (FNHGFDNICFG.ConsumeEnergy() == eConsumeResult.FAILED || GameState != eBattleGameState.PLAY)
                 FNHGFDNICFG.CutInFrameSet.ServerCutInFrame = -3;
             else
+            {
+                MyGameCtrl.Instance.NaturalControls?.Committed(FNHGFDNICFG);
                 FNHGFDNICFG.SetState(UnitCtrl.ActionState.SKILL_1);
+                MyGameCtrl.Instance.NaturalControls?.Complete(FNHGFDNICFG);
+            }
             isDamageNumHiddenBySkillScreen = false;
             IsPlayCutin = false;
             if (MOBKHPNMEDM)
@@ -5053,6 +5057,7 @@ namespace Elements.Battle
             //    yield return (object)null;
             MyGameCtrl.Instance.Initialize();
             MyGameCtrl.Instance.ApplyPendingServerSetState();
+            MyGameCtrl.Instance.NaturalControls?.CaptureSlots(MyGameCtrl.Instance.playerUnitCtrl);
             /*
             while (!MyGameCtrl.Instance.IsUnitCreated)
             {

@@ -469,3 +469,61 @@ curl --fail-with-body \
 客户端应先判断 HTTP 状态，再按对应端点解析业务响应。某个候选有一场模拟失败时，整组评分也应判为失败，避免将失败项按零伤害计入均值。
 
 模拟请求由进程内共享的 worker 队列调度执行。客户端停止等待或断开 HTTP 连接后，已经派发的模拟仍可能继续运行。重发请求会产生新的计算任务，调用方可按自己生成的请求 ID 关联日志。
+
+### Experimental natural SET/Auto event control
+
+Optional `ControlEvents` is a list of rules for exactly five original players in
+a guild battle with `RepeatCount=1`. Lanes are zero-based **engine-sorted roster**
+positions (not request order or appended summons). Example:
+
+```json
+"ControlEvents": [
+  {"RuleId":"hold","ActorLane":0,"UbOrdinal":9,
+   "SetChanges":[{"Lane":1,"Enabled":false}]},
+  {"RuleId":"restore","ActorLane":2,"UbOrdinal":9,
+   "SetChanges":[{"Lane":1,"Enabled":true}],"AutoEnabled":false}
+]
+```
+
+Each unique rule runs at most once, after the matching player's successfully
+consumed and confirmed synchronously started UB, before the next natural UB
+selection. Multiple rules at one event run in request order; a rule's SET/Auto
+changes are applied together without advancing the simulation. The operation
+only changes original slots' `pressing` and `MyGameCtrl.IsAutoMode`. It does not
+force UB, write TP, alter skill logic, cancel a committed UB or advance frames.
+There is no synthetic reaction delay. Asynchronous/unconfirmed starts (including
+Princess Form branches without a synchronous StartAction witness) are explicitly
+recorded but do not trigger rules. All later ordinals for that actor are uncertain
+and do not trigger rules; their occurrence is a limitation of this
+experimental API rather than proof of impossibility in the game.
+
+An explicit empty array enables lifecycle observation without rules only for
+a supported natural five-player guild battle with RepeatCount=1; otherwise it
+behaves like an absent/null field. Absent/null preserves original behavior and
+omits the new response properties. An Auto-only rule may omit SetChanges or
+use null/empty SetChanges (the DTO does not distinguish omitted and null).
+Nonempty fixed/semantic UB lists, semantic/sequence modes, invalid lanes,
+nonpositive ordinals, duplicated rule IDs/target lanes, missing change fields
+and repeat count other than 1 are rejected before expansion/dispatch. A valid
+but never observed anchor is **Unreached**, not silently applied later.
+
+Successful opt-in responses include:
+
+- `ControlEventAudit`: one item per rule; `Status` Reached/Unreached,
+  `Frame`, `RealFrame`, `Sequence` for actual SET/Auto application,
+  `TriggerFrame`, `TriggerRealFrame`, `TriggerSequence` for the confirmed start,
+  actor lane and original UB ordinal, snapshots `Before/After {Set,Auto}`,
+  and `ChangedKeys` (empty for reached no-op). Unreached timestamps/snapshots
+  are null. Snapshots are independent copies.
+- `ControlUbLifecycle`: per original player attempt; `Phase` Selected
+  (StartCutIn reached, not commitment), Committed (successful ConsumeEnergy
+  and battle PLAY), Started (successful synchronous StartAction, then original
+  SetState returned and UB state/skill ID confirmed), StartUnconfirmed, or StartedOrdinalUncertain (an earlier start lacked a
+  witness; no later rule on that lane can be applied).
+  `Attempt`, actor lane/ID, prospective or confirmed one-based ordinal,
+  logical and real frame, and shared monotonic `Sequence` distinguish
+  same-logical-frame order. Selected/Committed ordinals are prospective until
+  Started; a failed attempt may reuse that ordinal.
+
+This is a simulator-observation contract, not proof of a human-operable input
+window. Fixed UB replay remains separate from natural control; do not combine.
